@@ -13,7 +13,7 @@ When working with AI agents or long-running tasks in Antigravity IDE, you might 
   3. Types **"continue"** into the chat input.
   4. Waits 3 seconds.
   5. Clicks **Send**.
-- **Auto-Allow**: Automatically clicks "Allow" buttons.
+- **Auto-Allow**: Automatically clicks "Allow" buttons. This ensures that the internal test browser runs continuously without constantly asking for permission when the Antigravity IDE uses it.
 - **Auto-Run**: Automatically clicks "Run" buttons.
 - **Auto-Submit**: Automatically clicks "Submit", "Absenden", or "Übermitteln" buttons.
 - **Auto-Restore-Last-AI-Model**: Automatically remembers the last selected AI model (e.g., `Gemini 3.5 Flash (High)`) and restores/selects it when the Antigravity IDE starts up as soon as it becomes available.

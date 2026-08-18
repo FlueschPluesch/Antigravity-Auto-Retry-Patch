@@ -327,11 +327,20 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
 
     // AI Model Auto-Restore state
     const enableRestoreModel = ${enableRestoreModel};
-    const savedModel = localStorage.getItem('antigravity-patched-last-model');
+    let savedModel = localStorage.getItem('antigravity-patched-last-model');
+    
+    // Auto-migrate old saved model format to new format with tier
+    if (savedModel && !/(High|Medium|Low)\\b\\)?$/i.test(savedModel) && savedModel.toLowerCase().includes("gemini")) {
+        savedModel = savedModel + " High";
+        localStorage.setItem('antigravity-patched-last-model', savedModel);
+        console.log("Antigravity IDE Auto-Retry: Migrated legacy model format to: " + savedModel);
+    }
+    
     let modelRestored = false;
     let openAttempts = 0;
     let lastActionTime = 0;
     let lastModelValue = '';
+    let pendingSubmenuOpen = false;
 
     const AntigravityFS = (function() {
         let fs = null, path = null, basePath = '';
@@ -753,6 +762,8 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                 !message ||
                 message.includes('ResizeObserver') ||
                 message.includes("reading 'dimensions'") ||
+                message.includes('failed to stop existing instances for reload') ||
+                message.includes('failed to stop mcp instance') ||
                 (stack && stack.includes('@xterm/xterm')) ||
                 /canceled/i.test(message.trim()) ||
                 (err && err.name && /canceled/i.test(String(err.name))) ||
@@ -1521,10 +1532,16 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                                 } else {
                                     const now = Date.now();
                                     const parentDiv = modelBtn.closest('[aria-haspopup="dialog"]');
-                                    const isDropdownOpen = parentDiv && parentDiv.getAttribute('aria-expanded') === 'true';
+                                    const isDropdownOpen = modelBtn.getAttribute('aria-expanded') === 'true' || (parentDiv && parentDiv.getAttribute('aria-expanded') === 'true');
 
                                     if (!isDropdownOpen) {
-                                        if (now - lastActionTime > 2000) {
+                                        if (pendingSubmenuOpen) {
+                                            pendingSubmenuOpen = false;
+                                            modelRestored = true;
+                                            lastModelValue = savedModel;
+                                            showToast(savedModel);
+                                            console.log("Antigravity IDE Auto-Retry: Selected flat model directly.");
+                                        } else if (now - lastActionTime > 2000) {
                                             console.log("Antigravity IDE Auto-Retry: Opening model dropdown to restore: " + savedModel);
                                             writeDebugLog("Clicking model button to open dropdown for restore");
                                             modelBtn.click();
@@ -1533,30 +1550,96 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                                         }
                                     } else {
                                         const interactiveElements = Array.from(document.querySelectorAll('button, [role="menuitem"], [role="option"], .setting-dropdown-option, [class*="option" i], [class*="item" i]'));
-                                        const targetOption = interactiveElements.find(el => {
-                                            const cleanText = el.textContent.trim().replace(/\s+/g, ' ');
-                                            return cleanText.includes(savedModel) && cleanText.length < savedModel.length + 15;
-                                        });
+                                        
+                                        let baseModel = savedModel;
+                                        let tier = null;
+                                        const tierMatch = savedModel.match(/(?:\\s+|\\()?(High|Medium|Low)(?:\\))?$/i);
+                                        if (tierMatch) {
+                                            tier = tierMatch[1];
+                                            baseModel = savedModel.substring(0, tierMatch.index).trim();
+                                        }
 
-                                        if (targetOption) {
-                                            console.log("Antigravity IDE Auto-Retry: Found target model option. Clicking: " + savedModel);
-                                            writeDebugLog("Clicking target model option", targetOption);
-                                            targetOption.click();
+                                        let tierOption = null;
+                                        if (tier) {
+                                            tierOption = interactiveElements.find(el => el.textContent.trim().toLowerCase() === tier.toLowerCase());
+                                        }
+
+                                        if (tierOption) {
+                                            console.log("Antigravity IDE Auto-Retry: Found tier option. Clicking: " + tier);
+                                            writeDebugLog("Clicking tier option", tierOption);
+                                            tierOption.click();
+                                            pendingSubmenuOpen = false;
                                             modelRestored = true;
                                             lastModelValue = savedModel;
                                             lastActionTime = now;
                                             showToast(savedModel);
+                                        } else if (tier) {
+                                            let baseOption = interactiveElements.find(el => {
+                                                const cleanText = el.textContent.trim().replace(/\\s+/g, ' ');
+                                                return cleanText.includes(baseModel) && cleanText.length < baseModel.length + 40;
+                                            });
+
+                                            if (baseOption) {
+                                                if (now - lastActionTime > 800) {
+                                                    console.log("Antigravity IDE Auto-Retry: Found base model option. Opening submenu: " + baseModel);
+                                                    writeDebugLog("Opening base model submenu", baseOption);
+                                                    baseOption.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                                                    baseOption.click();
+                                                    lastActionTime = now;
+                                                    openAttempts++;
+                                                    pendingSubmenuOpen = true;
+                                                    if (openAttempts >= 5) {
+                                                        console.log("Antigravity IDE Auto-Retry: Tier option not found after 5 attempts. Giving up and defaulting to current.");
+                                                        writeDebugLog("Tier option not found after 5 attempts. Giving up.");
+                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
+                                                        modelRestored = true;
+                                                        lastModelValue = currentModel;
+                                                        pendingSubmenuOpen = false;
+                                                        modelBtn.click();
+                                                    }
+                                                }
+                                            } else {
+                                                if (now - lastActionTime > 1000) {
+                                                    console.log("Antigravity IDE Auto-Retry: Base option not found. Closing dropdown.");
+                                                    writeDebugLog("Closing dropdown since base option not found");
+                                                    modelBtn.click();
+                                                    lastActionTime = now;
+                                                    if (openAttempts >= 3) {
+                                                        console.log("Antigravity IDE Auto-Retry: Target base model " + baseModel + " not available after 3 attempts. Giving up and defaulting to current.");
+                                                        writeDebugLog("Target base model " + baseModel + " not available after 3 attempts. Giving up and defaulting to current.");
+                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
+                                                        modelRestored = true;
+                                                        lastModelValue = currentModel;
+                                                    }
+                                                }
+                                            }
                                         } else {
-                                            if (now - lastActionTime > 1000) {
-                                                console.log("Antigravity IDE Auto-Retry: Model option not found in dropdown. Closing dropdown to retry later.");
-                                                writeDebugLog("Closing dropdown since option was not found");
-                                                modelBtn.click();
+                                            let targetOption = interactiveElements.find(el => {
+                                                const cleanText = el.textContent.trim().replace(/\\s+/g, ' ');
+                                                return cleanText.includes(savedModel) && cleanText.length < savedModel.length + 40;
+                                            });
+
+                                            if (targetOption) {
+                                                console.log("Antigravity IDE Auto-Retry: Found target model option. Clicking: " + savedModel);
+                                                writeDebugLog("Clicking target model option", targetOption);
+                                                targetOption.click();
+                                                modelRestored = true;
+                                                lastModelValue = savedModel;
                                                 lastActionTime = now;
-                                                if (openAttempts >= 3) {
-                                                    console.log("Antigravity IDE Auto-Retry: Target model " + savedModel + " not available after 3 attempts. Giving up.");
-                                                    writeDebugLog("Target model " + savedModel + " not available after 3 attempts. Giving up.");
-                                                    modelRestored = true;
-                                                    lastModelValue = currentModel;
+                                                showToast(savedModel);
+                                            } else {
+                                                if (now - lastActionTime > 1000) {
+                                                    console.log("Antigravity IDE Auto-Retry: Model option not found in dropdown. Closing dropdown to retry later.");
+                                                    writeDebugLog("Closing dropdown since option was not found");
+                                                    modelBtn.click();
+                                                    lastActionTime = now;
+                                                    if (openAttempts >= 3) {
+                                                        console.log("Antigravity IDE Auto-Retry: Target model " + savedModel + " not available after 3 attempts. Giving up and defaulting to current.");
+                                                        writeDebugLog("Target model " + savedModel + " not available after 3 attempts. Giving up and defaulting to current.");
+                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
+                                                        modelRestored = true;
+                                                        lastModelValue = currentModel;
+                                                    }
                                                 }
                                             }
                                         }
