@@ -1,3 +1,5 @@
+
+
 # Antigravity IDE Auto-Retry & Recovery Patch
 
 This utility provides a robust, cross-platform patch for the **Antigravity IDE** (VS Code based) that automates common UI interactions to keep your AI agents running smoothly.
@@ -44,7 +46,7 @@ These scripts temporarily download a portable version of Node.js to apply the pa
   2. Double-click `install_mac.command` in Finder.
 * **Linux**:
   1. Open a terminal in the folder and make the script executable: `chmod +x install_linux.sh`
-  2. Run `./install_linux.sh` in the terminal (or double-click if your file manager supports it).
+  2. Run `./install_linux.sh` in the terminal (or double-click if your file manager supports it). When it finishes, press **Enter** to dismiss the final prompt.
 
 **Option B: Manual Installation (Requires installed Node.js)**
 If you already have Node.js installed globally, open your terminal in the folder containing `applyAutoRetryContinueAllowPatch.js` and execute:
@@ -83,7 +85,7 @@ The script injects a small, lightweight JavaScript snippet into the `workbench.h
 2. Scans for buttons and monitors state every **100ms**.
 3. Checks for specific button text (case-insensitive) and uses `WeakSet` to ensure each button is clicked only once when appropriate.
 4. Tracks the duration of the "Running" state to trigger the recovery sequence if a timeout is reached.
-5. Checks for specific notification text and hides the corrupt installation notification.
+5. Checks for specific notification text and hides the corrupt installation notification text and hides the corrupt installation notification.
 6. **Remote SSH Auto-Login**:
    - Detects password prompts in the Quick Input widget.
    - Extracts host information and retrieves the matching **encrypted password** from your local database.
