@@ -286,7 +286,7 @@ async function promptForSshPasswords(rl) {
 /**
  * Generates the injection script based on the user's choice.
  */
-function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshAutoLogin, sshPasswords = {}, enableRestoreModel = false) {
+function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshAutoLogin, sshPasswords = {}) {
     const patchRunId = 'patch_' + Date.now();
     const includeRetry = choice === 'all' || choice.includes('retry');
     const includeContinue = choice === 'all' || choice.includes('continue');
@@ -300,8 +300,7 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
         choice,
         ssh: enableSshAutoLogin,
         corruption: hideCorruption,
-        debug: enableDebug,
-        restoreModel: enableRestoreModel
+        debug: enableDebug
     };
 
     return `
@@ -324,23 +323,6 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
     ${includeContinue ? 'let runningCounter = 0;' : ''}
     ${includeContinue ? 'let hasSeenDots = false;' : ''}
     ${includeContinue ? 'let isHandlingSequence = false;' : ''}
-
-    // AI Model Auto-Restore state
-    const enableRestoreModel = ${enableRestoreModel};
-    let savedModel = localStorage.getItem('antigravity-patched-last-model');
-    
-    // Auto-migrate old saved model format to new format with tier
-    if (savedModel && !/(High|Medium|Low)\\b\\)?$/i.test(savedModel) && savedModel.toLowerCase().includes("gemini")) {
-        savedModel = savedModel + " High";
-        localStorage.setItem('antigravity-patched-last-model', savedModel);
-        console.log("Antigravity IDE Auto-Retry: Migrated legacy model format to: " + savedModel);
-    }
-    
-    let modelRestored = false;
-    let openAttempts = 0;
-    let lastActionTime = 0;
-    let lastModelValue = '';
-    let pendingSubmenuOpen = false;
 
     const AntigravityFS = (function() {
         let fs = null, path = null, basePath = '';
@@ -538,7 +520,7 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
         return container;
     }
 
-    function showToast(messageOrModel, isModelRestore = true, iconColor = '#89b4fa', duration = 8000) {
+    function showToast(message, iconColor = '#89b4fa', duration = 8000) {
         const createAndShow = () => {
             try {
                 const container = getOrCreateToastContainer();
@@ -573,25 +555,16 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                 text.style.setProperty('margin', '0', 'important');
                 text.style.setProperty('padding', '0', 'important');
                 let plainLogMessage = '';
-                if (isModelRestore) {
-                    text.appendChild(document.createTextNode('Antigravity IDE: Model restored to '));
+                if (message.includes('active')) {
+                    text.appendChild(document.createTextNode('Antigravity IDE: Auto-Retry Patch '));
                     const strong = document.createElement('strong');
-                    strong.style.setProperty('color', '#89b4fa', 'important');
-                    strong.textContent = messageOrModel;
+                    strong.style.setProperty('color', '#a6e3a1', 'important');
+                    strong.textContent = 'active';
                     text.appendChild(strong);
-                    plainLogMessage = \`Antigravity IDE: Model restored to \${messageOrModel}\`;
+                    plainLogMessage = 'Antigravity IDE: Auto-Retry Patch active';
                 } else {
-                    if (messageOrModel.includes('active')) {
-                        text.appendChild(document.createTextNode('Antigravity IDE: Auto-Retry Patch '));
-                        const strong = document.createElement('strong');
-                        strong.style.setProperty('color', '#a6e3a1', 'important');
-                        strong.textContent = 'active';
-                        text.appendChild(strong);
-                        plainLogMessage = 'Antigravity IDE: Auto-Retry Patch active';
-                    } else {
-                        text.textContent = messageOrModel;
-                        plainLogMessage = messageOrModel;
-                    }
+                    text.textContent = message;
+                    plainLogMessage = message;
                 }
                 toast.appendChild(text);
 
@@ -764,13 +737,42 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                 message.includes("reading 'dimensions'") ||
                 message.includes('failed to stop existing instances for reload') ||
                 message.includes('failed to stop mcp instance') ||
-                (stack && stack.includes('@xterm/xterm')) ||
+                message.includes('hasAttribute is not a function') ||
+                message.includes('SSH server closed') ||
+                message.includes('CodeExpectedError') ||
+                message.includes('Could not establish connection') ||
+                message.includes('Maximum call stack size exceeded') ||
+                (message.includes("command '") && message.includes("' not found")) ||
+                message.includes('isFileGitIgnored') ||
+                (stack && (
+                    stack.includes('@xterm/xterm') ||
+                    stack.includes('CodeExpectedError') ||
+                    stack.includes('_resolveAuthority') ||
+                    stack.includes('_tryExecuteCommand') ||
+                    stack.includes('shouldShowInUri') ||
+                    stack.includes('Dpe') ||
+                    stack.includes('Maximum call stack size exceeded') ||
+                    /canceled:\s*canceled/i.test(stack) ||
+                    stack.trim().toLowerCase().startsWith('canceled')
+                )) ||
                 /canceled/i.test(message.trim()) ||
-                (err && err.name && /canceled/i.test(String(err.name))) ||
-                (err && err.message && /canceled/i.test(String(err.message))) ||
-                (err && err.reason && /canceled/i.test(String(err.reason))) ||
-                (stack && /canceled:\s*canceled/i.test(stack)) ||
-                (stack && stack.trim().toLowerCase().startsWith('canceled'))
+                (err && err.name && (/canceled/i.test(String(err.name)) || String(err.name).includes('CodeExpectedError'))) ||
+                (err && err.message && (
+                    /canceled/i.test(String(err.message)) ||
+                    String(err.message).includes('SSH server closed') ||
+                    String(err.message).includes('CodeExpectedError') ||
+                    String(err.message).includes('Maximum call stack size exceeded') ||
+                    (String(err.message).includes("command '") && String(err.message).includes("' not found")) ||
+                    String(err.message).includes('isFileGitIgnored')
+                )) ||
+                (err && err.reason && (
+                    /canceled/i.test(String(err.reason)) ||
+                    String(err.reason).includes('SSH server closed') ||
+                    String(err.reason).includes('CodeExpectedError') ||
+                    String(err.reason).includes('Maximum call stack size exceeded') ||
+                    (String(err.reason).includes("command '") && String(err.reason).includes("' not found")) ||
+                    String(err.reason).includes('isFileGitIgnored')
+                ))
             ) {
                 return;
             }
@@ -1459,9 +1461,8 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                                                         location: code === 'NumpadEnter' ? 3 : 0, view: window
                                                     });
                                                     
-                                                    const targets = [input, input.parentElement, input.closest('.quick-input-widget'), window];
+                                                    const targets = [input, input.parentElement, input.closest('.quick-input-widget')].filter(t => t && typeof t.hasAttribute === 'function');
                                                     for (const target of targets) {
-                                                        if (!target) continue;
                                                         target.dispatchEvent(new KeyboardEvent('keydown', createEvent('Enter')));
                                                         target.dispatchEvent(new KeyboardEvent('keydown', createEvent('NumpadEnter')));
                                                     }
@@ -1498,162 +1499,6 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
                     }
                 }
                 ` : ''}
-
-                // --- Part 7: Auto-Restore Last Selected AI Model ---
-                if (enableRestoreModel) {
-                    const modelBtn = getAgentView().querySelector('button[aria-label*="Select model" i]');
-                    if (modelBtn) {
-                        let currentModel = '';
-                        const ariaLabel = modelBtn.getAttribute('aria-label') || '';
-                        const match = ariaLabel.match(/current:\s*(.+)$/i);
-                        if (match) {
-                            currentModel = match[1].trim();
-                        } else {
-                            currentModel = modelBtn.textContent.trim();
-                        }
-
-                        if (currentModel) {
-                            // 1. Detect manual changes
-                            if (modelRestored && currentModel !== lastModelValue) {
-                                console.log("Antigravity IDE Auto-Retry: Model changed from " + lastModelValue + " to " + currentModel + ". Saving to localStorage.");
-                                writeDebugLog("Model changed from " + lastModelValue + " to " + currentModel + ". Saving to localStorage.");
-                                localStorage.setItem('antigravity-patched-last-model', currentModel);
-                                lastModelValue = currentModel;
-                            }
-
-                            // 2. Restore model
-                            if (!modelRestored && savedModel) {
-                                if (currentModel === savedModel) {
-                                    console.log("Antigravity IDE Auto-Retry: Model is already " + savedModel + ". Restore complete.");
-                                    writeDebugLog("Model is already " + savedModel + ". Restore complete.");
-                                    modelRestored = true;
-                                    lastModelValue = currentModel;
-                                    showToast(savedModel);
-                                } else {
-                                    const now = Date.now();
-                                    const parentDiv = modelBtn.closest('[aria-haspopup="dialog"]');
-                                    const isDropdownOpen = modelBtn.getAttribute('aria-expanded') === 'true' || (parentDiv && parentDiv.getAttribute('aria-expanded') === 'true');
-
-                                    if (!isDropdownOpen) {
-                                        if (pendingSubmenuOpen) {
-                                            pendingSubmenuOpen = false;
-                                            modelRestored = true;
-                                            lastModelValue = savedModel;
-                                            showToast(savedModel);
-                                            console.log("Antigravity IDE Auto-Retry: Selected flat model directly.");
-                                        } else if (now - lastActionTime > 2000) {
-                                            console.log("Antigravity IDE Auto-Retry: Opening model dropdown to restore: " + savedModel);
-                                            writeDebugLog("Clicking model button to open dropdown for restore");
-                                            modelBtn.click();
-                                            lastActionTime = now;
-                                            openAttempts++;
-                                        }
-                                    } else {
-                                        const interactiveElements = Array.from(document.querySelectorAll('button, [role="menuitem"], [role="option"], .setting-dropdown-option, [class*="option" i], [class*="item" i]'));
-                                        
-                                        let baseModel = savedModel;
-                                        let tier = null;
-                                        const tierMatch = savedModel.match(/(?:\\s+|\\()?(High|Medium|Low)(?:\\))?$/i);
-                                        if (tierMatch) {
-                                            tier = tierMatch[1];
-                                            baseModel = savedModel.substring(0, tierMatch.index).trim();
-                                        }
-
-                                        let tierOption = null;
-                                        if (tier) {
-                                            tierOption = interactiveElements.find(el => el.textContent.trim().toLowerCase() === tier.toLowerCase());
-                                        }
-
-                                        if (tierOption) {
-                                            console.log("Antigravity IDE Auto-Retry: Found tier option. Clicking: " + tier);
-                                            writeDebugLog("Clicking tier option", tierOption);
-                                            tierOption.click();
-                                            pendingSubmenuOpen = false;
-                                            modelRestored = true;
-                                            lastModelValue = savedModel;
-                                            lastActionTime = now;
-                                            showToast(savedModel);
-                                        } else if (tier) {
-                                            let baseOption = interactiveElements.find(el => {
-                                                const cleanText = el.textContent.trim().replace(/\\s+/g, ' ');
-                                                return cleanText.includes(baseModel) && cleanText.length < baseModel.length + 40;
-                                            });
-
-                                            if (baseOption) {
-                                                if (now - lastActionTime > 800) {
-                                                    console.log("Antigravity IDE Auto-Retry: Found base model option. Opening submenu: " + baseModel);
-                                                    writeDebugLog("Opening base model submenu", baseOption);
-                                                    baseOption.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-                                                    baseOption.click();
-                                                    lastActionTime = now;
-                                                    openAttempts++;
-                                                    pendingSubmenuOpen = true;
-                                                    if (openAttempts >= 5) {
-                                                        console.log("Antigravity IDE Auto-Retry: Tier option not found after 5 attempts. Giving up and defaulting to current.");
-                                                        writeDebugLog("Tier option not found after 5 attempts. Giving up.");
-                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
-                                                        modelRestored = true;
-                                                        lastModelValue = currentModel;
-                                                        pendingSubmenuOpen = false;
-                                                        modelBtn.click();
-                                                    }
-                                                }
-                                            } else {
-                                                if (now - lastActionTime > 1000) {
-                                                    console.log("Antigravity IDE Auto-Retry: Base option not found. Closing dropdown.");
-                                                    writeDebugLog("Closing dropdown since base option not found");
-                                                    modelBtn.click();
-                                                    lastActionTime = now;
-                                                    if (openAttempts >= 3) {
-                                                        console.log("Antigravity IDE Auto-Retry: Target base model " + baseModel + " not available after 3 attempts. Giving up and defaulting to current.");
-                                                        writeDebugLog("Target base model " + baseModel + " not available after 3 attempts. Giving up and defaulting to current.");
-                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
-                                                        modelRestored = true;
-                                                        lastModelValue = currentModel;
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            let targetOption = interactiveElements.find(el => {
-                                                const cleanText = el.textContent.trim().replace(/\\s+/g, ' ');
-                                                return cleanText.includes(savedModel) && cleanText.length < savedModel.length + 40;
-                                            });
-
-                                            if (targetOption) {
-                                                console.log("Antigravity IDE Auto-Retry: Found target model option. Clicking: " + savedModel);
-                                                writeDebugLog("Clicking target model option", targetOption);
-                                                targetOption.click();
-                                                modelRestored = true;
-                                                lastModelValue = savedModel;
-                                                lastActionTime = now;
-                                                showToast(savedModel);
-                                            } else {
-                                                if (now - lastActionTime > 1000) {
-                                                    console.log("Antigravity IDE Auto-Retry: Model option not found in dropdown. Closing dropdown to retry later.");
-                                                    writeDebugLog("Closing dropdown since option was not found");
-                                                    modelBtn.click();
-                                                    lastActionTime = now;
-                                                    if (openAttempts >= 3) {
-                                                        console.log("Antigravity IDE Auto-Retry: Target model " + savedModel + " not available after 3 attempts. Giving up and defaulting to current.");
-                                                        writeDebugLog("Target model " + savedModel + " not available after 3 attempts. Giving up and defaulting to current.");
-                                                        localStorage.setItem('antigravity-patched-last-model', currentModel);
-                                                        modelRestored = true;
-                                                        lastModelValue = currentModel;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (!modelRestored && !savedModel) {
-                                modelRestored = true;
-                                lastModelValue = currentModel;
-                                console.log("Antigravity IDE Auto-Retry: No saved model. Initialized with current: " + currentModel);
-                                writeDebugLog("No saved model. Initialized with current: " + currentModel);
-                            }
-                        }
-                    }
-                }
             } catch (e) {
                 console.error("Antigravity IDE Auto-Retry loop error:", e);
                 writeDebugLog(\`Auto-Retry loop error: \${e.message}\`);
@@ -1662,19 +1507,26 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
         }, 100);
     }
     startAutoRetry();
-    showToast('Antigravity IDE: Auto-Retry Patch <strong style="color: #a6e3a1">active</strong>', false, '#a6e3a1', 8000);
+    showToast('Antigravity IDE: Auto-Retry Patch active', '#a6e3a1', 8000);
 
     window.addEventListener('error', (event) => {
         try {
             const err = event.error || { message: event.message, stack: (event.filename || 'unknown') + ':' + (event.lineno || 0) + ':' + (event.colno || 0) };
-            showErrorToast(err);
+            const stack = (err && err.stack) ? String(err.stack) : '';
+            const filename = event.filename ? String(event.filename) : '';
+            if (filename.includes('workbench.html') || stack.includes('workbench.html')) {
+                showErrorToast(err);
+            }
         } catch (e) {}
     });
 
     window.addEventListener('unhandledrejection', (event) => {
         try {
             const err = event.reason || { message: 'Unhandled Promise Rejection' };
-            showErrorToast(err);
+            const stack = (err && err.stack) ? String(err.stack) : (err && err.message ? String(err.message) : '');
+            if (stack.includes('workbench.html')) {
+                showErrorToast(err);
+            }
         } catch (e) {}
     });
 })();
@@ -1687,7 +1539,7 @@ function generateInjectionScript(choice, hideCorruption, enableDebug, enableSshA
  * Detects the current state of features in the patched workbench.html.
  */
 function detectCurrentState(workbenchPath) {
-    const state = { ssh: false, corruption: false, debug: false, restoreModel: false };
+    const state = { ssh: false, corruption: false, debug: false };
     if (!workbenchPath || !fs.existsSync(workbenchPath)) return state;
 
     try {
@@ -1699,7 +1551,6 @@ function detectCurrentState(workbenchPath) {
                 state.ssh = !!config.ssh;
                 state.corruption = !!config.corruption;
                 state.debug = !!config.debug;
-                state.restoreModel = !!config.restoreModel;
                 return state;
             } catch (e) { }
         }
@@ -1708,7 +1559,6 @@ function detectCurrentState(workbenchPath) {
         state.ssh = content.includes('Part 6: Remote-SSH-Auto-Login');
         state.corruption = content.includes('Part 5: Hide corruption warning');
         state.debug = content.includes('Diagnostic Key Tracker');
-        state.restoreModel = content.includes('Part 7: Auto-Restore Last Selected AI Model');
     } catch (e) { }
     return state;
 }
@@ -1775,16 +1625,11 @@ async function getPatchChoice(workbenchPath) {
                 rl.question(`Would you also like to hide the "corrupt installation" warning message? (y/n) [Default: ${corruptionDefault}]: `, (hideAnswer) => {
                     const hideCorruption = hideAnswer ? hideAnswer.toLowerCase().startsWith('y') : currentState.corruption;
 
-                    const restoreModelDefault = currentState.restoreModel ? 'y' : 'n';
-                    rl.question(`Would you like to enable "Auto-Restore-Last-AI-Model"? (y/n) [Default: ${restoreModelDefault}]: `, (restoreAnswer) => {
-                        const enableRestoreModel = restoreAnswer ? restoreAnswer.toLowerCase().startsWith('y') : currentState.restoreModel;
-
-                        const debugDefault = currentState.debug ? 'y' : 'n';
-                        rl.question(`Would you like to enable debug mode? (y/n) [Default: ${debugDefault}]: `, (debugAnswer) => {
-                            rl.close();
-                            const enableDebug = debugAnswer ? debugAnswer.toLowerCase().startsWith('y') : currentState.debug;
-                            resolve({ choice, enableSshAutoLogin, sshPasswords, hideCorruption, enableRestoreModel, enableDebug });
-                        });
+                    const debugDefault = currentState.debug ? 'y' : 'n';
+                    rl.question(`Would you like to enable debug mode? (y/n) [Default: ${debugDefault}]: `, (debugAnswer) => {
+                        rl.close();
+                        const enableDebug = debugAnswer ? debugAnswer.toLowerCase().startsWith('y') : currentState.debug;
+                        resolve({ choice, enableSshAutoLogin, sshPasswords, hideCorruption, enableDebug });
                     });
                 });
             });
@@ -1967,13 +1812,13 @@ async function applyPatch() {
         process.exit(1);
     }
 
-    const { choice, enableSshAutoLogin, sshPasswords, hideCorruption, enableRestoreModel, enableDebug } = await getPatchChoice(workbenchPath);
+    const { choice, enableSshAutoLogin, sshPasswords, hideCorruption, enableDebug } = await getPatchChoice(workbenchPath);
     if (choice === 'reset_all') {
         log(`Selected mode: RESET ALL`);
     } else if (choice === 'skip_patching') {
         log(`Selected mode: SKIP PATCHING (Configuration only)`);
     } else {
-        log(`Selected mode: ${choice.toUpperCase()}${enableSshAutoLogin ? ' + SSH AUTO-LOGIN (' + Object.keys(sshPasswords).length + ' hosts)' : ''}${hideCorruption ? ' + HIDE CORRUPTION WARNING' : ''}${enableRestoreModel ? ' + AUTO-RESTORE LAST MODEL' : ''}${enableDebug ? ' + DEBUG MODE' : ''}`);
+        log(`Selected mode: ${choice.toUpperCase()}${enableSshAutoLogin ? ' + SSH AUTO-LOGIN (' + Object.keys(sshPasswords).length + ' hosts)' : ''}${hideCorruption ? ' + HIDE CORRUPTION WARNING' : ''}${enableDebug ? ' + DEBUG MODE' : ''}`);
     }
 
     if (choice === 'skip_patching') {
@@ -2049,7 +1894,7 @@ async function applyPatch() {
 
         log('Preparing patched content...');
         let html = cleanHtml;
-        const injectionScript = generateInjectionScript(choice, hideCorruption, enableDebug, enableSshAutoLogin, sshPasswords, enableRestoreModel);
+        const injectionScript = generateInjectionScript(choice, hideCorruption, enableDebug, enableSshAutoLogin, sshPasswords);
 
         // 2. Inject 'unsafe-inline' into CSP (Content Security Policy)
         html = html.replace(/(script-src\s+[^;]*)/, (match) => {
